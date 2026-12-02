@@ -1,3 +1,3 @@
 repo=embedded
-tag=SdlBridge c4f1998
-sdl=3.4.20
+tag=SdlBridge 64f21e8
+sdl=3.4.22

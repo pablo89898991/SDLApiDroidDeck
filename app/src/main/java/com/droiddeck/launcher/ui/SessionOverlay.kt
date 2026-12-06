@@ -117,6 +117,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.HomeApp
 import com.droiddeck.launcher.input.AirTrigger
+import com.droiddeck.launcher.input.AirTriggerAction
+import com.droiddeck.launcher.input.AirTriggerLed
+import com.droiddeck.launcher.input.RapidFireRate
 import com.droiddeck.launcher.input.ControllerPrefs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -174,6 +177,7 @@ import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
+import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.input.PC_KEY_GROUP_IDS
@@ -239,7 +243,11 @@ private class DrawerFocus {
     fun forget(page: SessionDrawerPage) { last.remove(page) }
 }
 
-data class AirTriggerMenu(val enabled: Boolean, val selected: Map<AirTrigger, String>, val buttons: List<Pair<String, String>>)
+data class AirTriggerMenu(
+    val enabled: Boolean, val selected: Map<AirTrigger, String>, val buttons: List<Pair<String, String>>,
+    val vibration: Boolean = false, val screenLight: Boolean = false, val led: AirTriggerLed = AirTriggerLed.STEADY,
+    val actions: Map<AirTrigger, AirTriggerAction> = emptyMap(), val rates: Map<AirTrigger, RapidFireRate> = emptyMap(),
+)
 
 class DrawerActions(
     val steam: Boolean,
@@ -349,6 +357,11 @@ class DrawerActions(
     val airTriggers: AirTriggerMenu? = null,
     val onAirTriggers: (Boolean) -> Unit = {},
     val onAirTriggerButton: (AirTrigger, String) -> Unit = { _, _ -> },
+    val onAirTriggerAction: (AirTrigger, AirTriggerAction) -> Unit = { _, _ -> },
+    val onAirTriggerRate: (AirTrigger, RapidFireRate) -> Unit = { _, _ -> },
+    val onAirTriggerVibration: (Boolean) -> Unit = {},
+    val onAirTriggerScreenLight: (Boolean) -> Unit = {},
+    val onAirTriggerLed: (AirTriggerLed) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
     val onBackActionsInverted: (Boolean) -> Unit,
@@ -394,11 +407,16 @@ class DrawerActions(
     val paused: Boolean = false,
     val orientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
     val onOrientation: (Int) -> Unit = {},
+    val fullscreenMode: FullscreenMode = FullscreenMode.ALWAYS,
+    val onFullscreenMode: (FullscreenMode) -> Unit = {},
     val onResume: () -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val unfoldedControls: Boolean? = null,
     val adaptiveSticks: Boolean? = null,
     val onAdaptiveSticks: (Boolean) -> Unit = {},
+    /** dd-directcontroller's mode for the running game; null = the game does not use it. */
+    val directController: Boolean? = null,
+    val onDirectController: (Boolean) -> Unit = {},
     val showFloatingSteamControls: Boolean = false,
     val oscRearButtons: Boolean = false,
     val oscTrackpads: Boolean = false,
@@ -777,10 +795,12 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
     val airTriggers = a.airTriggers
     val airTriggersLabel = stringResource(R.string.air_triggers_title)
-    if (a.padType != null || c != null || airTriggers != null) SettingsGroup(
+    val directControllerLabel = stringResource(R.string.ctrl_direct_controller)
+    if (a.padType != null || c != null || airTriggers != null || a.directController != null) SettingsGroup(
         stringResource(R.string.input_device_settings), key = "controller-pad", tag = padTag,
         detail = summary(a.padType?.let { padTypes.labelOf(it) }, c?.let { "$rumbleLabel ${if (it.rumble) on else off}" },
-            airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" }),
+            airTriggers?.let { "$airTriggersLabel ${if (it.enabled) on else off}" },
+            a.directController?.let { "$directControllerLabel ${if (it) on else off}" }),
     ) {
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
@@ -788,6 +808,9 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
+        }
+        a.directController?.let {
+            ToggleRow(host, "direct-controller", directControllerLabel, null, it, chipModifier = track("direct-controller"), onChange = a.onDirectController)
         }
         airTriggers?.let {
             ActionRow(airTriggersLabel, if (it.enabled) on else off, stringResource(R.string.air_triggers_open), onAirTriggers,
@@ -997,6 +1020,10 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.gameZoomAvailable) GameZoomRow(a.gameZoom, track, a.onGameZoom)
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
+        ChoiceRow(host, "session-fullscreen", stringResource(R.string.setup_session_fullscreen),
+            stringResource(R.string.setup_fullscreen_on),
+            FullscreenMode.entries.map { it to stringResource(it.label) }, a.fullscreenMode,
+            chipModifier = track("session-fullscreen"), onPick = a.onFullscreenMode)
         if (a.steam) PicturePositionRow(host, a.picturePosition, track("picture-position"), onPick = a.onPicturePosition)
     }
     val filters = SessionPrefs.upscalerChoices(LocalContext.current)
@@ -1391,13 +1418,92 @@ private fun AirTriggersPanel(host: MenuHost, t: AirTriggerMenu, a: DrawerActions
     CompositionLocalProvider(LocalDrawerSections provides null) { SettingsGroup(stringResource(R.string.air_triggers_title)) {
         ToggleRow(host, "air-triggers-toggle", stringResource(R.string.air_triggers_use), stringResource(R.string.air_triggers_use_hint), t.enabled,
             chipModifier = track("air-triggers-toggle"), onChange = a.onAirTriggers)
+        ToggleRow(host, "air-triggers-vibration", stringResource(R.string.air_triggers_vibration), stringResource(R.string.air_triggers_vibration_hint),
+            t.vibration, enabled = t.enabled, chipModifier = track("air-triggers-vibration"), onChange = a.onAirTriggerVibration)
+        ToggleRow(host, "air-triggers-screen-light", stringResource(R.string.air_triggers_screen_light), stringResource(R.string.air_triggers_screen_light_hint),
+            t.screenLight, enabled = t.enabled, chipModifier = track("air-triggers-screen-light"), onChange = a.onAirTriggerScreenLight)
+        val leds = listOf(AirTriggerLed.OFF to R.string.air_triggers_led_off, AirTriggerLed.STEADY to R.string.air_triggers_led_steady,
+            AirTriggerLed.PULSE to R.string.air_triggers_led_pulse).map { (led, text) -> led to stringResource(text) }
+        ChoiceRow(host, "air-triggers-led", stringResource(R.string.air_triggers_led), null, leds, t.led,
+            enabled = t.enabled, chipModifier = track("air-triggers-led"), onPick = a.onAirTriggerLed)
         for (trigger in AirTrigger.entries) {
             val key = "air-trigger-${trigger.name.lowercase()}"
-            val label = stringResource(if (trigger == AirTrigger.LEFT) R.string.air_trigger_left else R.string.air_trigger_right)
+            val left = trigger == AirTrigger.LEFT
+            val label = stringResource(if (left) R.string.air_trigger_left else R.string.air_trigger_right)
             ChoiceRow(host, key, label, stringResource(R.string.air_trigger_button_hint), t.buttons, t.selected.getValue(trigger),
                 enabled = t.enabled, chipModifier = track(key)) { a.onAirTriggerButton(trigger, it) }
+            AirTriggerActionRow(host, "$key-action", stringResource(if (left) R.string.air_trigger_left_action else R.string.air_trigger_right_action),
+                t.actions[trigger] ?: AirTriggerAction.TAP, t.rates[trigger] ?: RapidFireRate.NORMAL, t.enabled, track("$key-action"),
+                onAction = { a.onAirTriggerAction(trigger, it) }, onRate = { a.onAirTriggerRate(trigger, it) })
         }
     } }
+}
+
+@Composable
+private fun AirTriggerActionRow(
+    host: MenuHost, key: String, label: String, action: AirTriggerAction, rate: RapidFireRate, enabled: Boolean, chipModifier: Modifier,
+    onAction: (AirTriggerAction) -> Unit, onRate: (RapidFireRate) -> Unit,
+) {
+    val open = host.open == key
+    var rateOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(open) { if (!open) rateOpen = false }
+    val actions = listOf(AirTriggerAction.TAP to R.string.air_trigger_action_tap, AirTriggerAction.LATCH to R.string.air_trigger_action_hold,
+        AirTriggerAction.RAPID to R.string.air_trigger_action_rapid).map { (value, text) -> value to stringResource(text) }
+    val rates = listOf(R.string.air_trigger_rate_low, R.string.air_trigger_rate_normal, R.string.air_trigger_rate_high).map { stringResource(it) }
+    val rapidLabel = actions.last().second
+    val frequency = stringResource(R.string.air_trigger_rapid_frequency)
+    SettingsRow(label, null, highlighted = open) { Box {
+        ValueChip(actions.first { it.first == action }.second, open, enabled, modifier = chipModifier.testTag("setting-$key")) {
+            host.open = if (open) null else key
+        }
+        AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = if (rateOpen) null else label) { first ->
+            val arrowFocus = remember { FocusRequester() }
+            val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
+            var shown by remember { mutableStateOf(rateOpen) }
+            LaunchedEffect(rateOpen) {
+                if (shown == rateOpen) return@LaunchedEffect
+                shown = rateOpen
+                withFrameNanos { }
+                if (keyboard) runCatching { (if (rateOpen) first else arrowFocus).requestFocus() }
+            }
+            if (rateOpen) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 10.dp)) {
+                    Text(rapidLabel.uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    MenuGlyphButton("✕", stringResource(R.string.common_close), Modifier.testTag("$key-rate-close")) { rateOpen = false }
+                }
+                ValueSlider(rate.ordinal, 0..RapidFireRate.entries.lastIndex, 1, true, frequency, { rates[it] },
+                    modifier = Modifier.focusRequester(first).testTag("$key-rate")) { if (it != rate.ordinal) onRate(RapidFireRate.entries[it]) }
+            } else actions.forEachIndexed { index, (value, text) ->
+                val pick = { onAction(value); host.open = null }
+                if (value != AirTriggerAction.RAPID) MenuItem(text, checked = value == action, focusRequester = if (index == 0) first else null, onClick = pick)
+                else Row(verticalAlignment = Alignment.CenterVertically) {
+                    MenuItem(text, checked = value == action, modifier = Modifier.weight(1f), onClick = pick)
+                    MenuGlyphButton("›", stringResource(R.string.air_trigger_rapid_settings),
+                        Modifier.focusRequester(arrowFocus).testTag("$key-rate-open")) { rateOpen = true }
+                }
+            }
+        }
+    } }
+}
+
+@Composable
+private fun MenuGlyphButton(glyph: String, description: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val pal = LocalPalette.current
+    val src = remember { MutableInteractionSource() }
+    val hot = src.collectIsFocusedAsState().value || src.collectIsHoveredAsState().value
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(40.dp).clip(shape)
+            .background(if (hot) Color.White.copy(alpha = 0.07f) else Color.Transparent)
+            .glideBorder(hot, shape, pal.signal)
+            .hoverable(src).clickable(interactionSource = src, indication = LocalIndication.current, role = Role.Button, onClick = onClick)
+            .controllerConfirm(onClick = onClick)
+            .semantics { contentDescription = description },
+    ) {
+        Text(glyph, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground)
+    }
 }
 
 /** The pages kept inside More, and the way into arranging which pages sit on the strip and which here. */

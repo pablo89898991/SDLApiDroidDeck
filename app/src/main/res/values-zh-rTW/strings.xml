@@ -2413,7 +2413,6 @@
     <string name="cmgr_powervr_dxvk_managed">DXVK 由系統 PowerVR 執行環境提供。其他 DXVK 套件仍可存放，但搭配此驅動程式時不會套用。</string>
     <string name="gpuinfo_supported">受支援</string>
     <string name="gpuinfo_experimental">實驗性：其驅動程式為測試版本</string>
-    <string name="gpuinfo_a850_experimental">Adreno 850 實驗性支援：需要相容的實驗版顯示驅動程式及遊戲驅動程式；尚未在此裝置上驗證</string>
     <string name="gpuinfo_below_tested">低於已測試的硬體（Adreno 725 及更新機型）：可能無法執行</string>
     <string name="gpuinfo_unsupported">不受支援：沒有適用於此 GPU 的相容圖形後端</string>
     <string name="turnip_rate_limited">已達 GitHub 速率限制 - 請稍後再試</string>
@@ -4167,4 +4166,7 @@
     <string name="display_filter_default_profile">正在使用預設設定檔：%1$s</string>
     <string name="settings_search_history">搜尋記錄</string>
     <string name="settings_search_history_clear">清除搜尋記錄</string>
+    <string name="theme_custom_rgb">RGB 模式</string>
+    <string name="theme_custom_rgb_hint">讓主要顏色和強調色循環顯示彩虹色譜。</string>
+    <string name="theme_custom_rgb_locked">啟用時由 RGB 模式控制。</string>
 </resources>
